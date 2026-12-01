@@ -1855,6 +1855,7 @@ body.home section[id^="v-"]{display:none!important}
         <button class="btn" id="pImpFile">📂 ជ្រើសឯកសារ Excel / CSV</button>
         <button class="btn ghost" id="pImpPaste">📋 បិទភ្ជាប់ពី Excel</button>
         <button class="btn ghost" id="pTpl" style="grid-column:1/-1">⬇ ទាញយកគំរូឯកសារ (.xlsx)</button>
+        <button class="btn ghost" id="pClear" style="grid-column:1/-1;color:#d11a4a;border-color:#d11a4a">🗑 លុបទិន្នន័យនាំចូលទាំងអស់ (បញ្ជីកម្ចី)</button>
       </div>
       <input type="file" id="pFile" accept=".xlsx,.xls,.csv,.txt" hidden>
     </div>
@@ -3856,7 +3857,7 @@ body.home section[id^="v-"]{display:none!important}
     ["co",     ["មន្ត្រីឥណទាន","ឈ្មោះមន្ត្រី","មន្ត្រី","officer","co","ro","staff","credit officer","loan officer"]],
     ["loanNo", ["លេខគណនីកម្ចី","គណនីកម្ចី","លេខគណនី","គណនី","loan account","loan no","loan id","account no","acc no","acct","loan","account"]],
     ["cid",    ["លេខសម្គាល់អតិថិជន","លេខសម្គាល់","អត្តសញ្ញាណ","customer id","client id","cid","cif","id card","nid","id"]],
-    ["phone",  ["លេខទូរស័ព្ទ","ទូរស័ព្ទ","phone","tel","mobile","contact"]],
+    ["phone",  ["លេខទូរស័ព្ទ","ទូរស័ព្ទ","លេខទូរសព្ទ","ទូរសព្ទ","phone number","phone","tel","mobile","contact"]],
     ["dpd",    ["ថ្ងៃយឺត","ចំនួនថ្ងៃយឺត","ចំនួនថ្ងៃ","days late","dpd","overdue days","late days","days past due","days"]],
     ["amt",    ["ទឹកប្រាក់យឺត","ប្រាក់យឺត","overdue amount","overdue amt","arrears","overdue","past due","amount","ទឹកប្រាក់"]],
     ["plan",   ["ផែនការប្រមូល","ផែនការ","plan"]],
@@ -3901,11 +3902,24 @@ body.home section[id^="v-"]{display:none!important}
     for (let i = 0; i < Math.min(20, rows.length); i++){ const m = mapHeader(rows[i]); if (m) return {map: m, start: i + 1}; }
     return null;
   }
+  // phone-number guards: a phone number must never land in the customer-name column
+  const isPhoneLike = v => { const t = String(v ?? "").trim(); return /^\+?[\d\s\-().]{8,}$/.test(t) && (t.match(/\d/g) || []).length >= 8; };
+  function fixCols(rows, start, map){   // swap the name/phone columns when the data shows they are the wrong way round
+    const d = rows.slice(start, start + 200), cnt = f => map[f] == null ? [0, 0] : [d.filter(r => isPhoneLike(r[map[f]])).length, d.filter(r => String(r[map[f]] ?? "").trim()).length];
+    const [np, nn] = cnt("name"), [pp, pn] = cnt("phone");
+    if (map.name != null && np > nn / 2 && !(map.phone != null && pp > pn / 2)){
+      if (map.phone != null) { const t = map.name; map.name = map.phone; map.phone = t; }
+      else { map.phone = map.name; delete map.name; } }
+    return map; }
+  function fixRowPhone(it){   // row level: name looks like a phone number and the phone cell holds text -> swap
+    if (isPhoneLike(it.name) && (!it.phone || !isPhoneLike(it.phone))){ const n = it.name; it.name = it.phone || ""; it.phone = n; }
+    return it; }
   async function importRows(rows){
     rows = rows.map(r => r.map(c => c == null ? "" : c)).filter(r => r.some(c => String(c).trim() !== ""));
     if (!rows.length){ toast("មិនមានទិន្នន័យ"); return; }
     let hd = findHeader(rows), map, start;
     if (hd){ map = hd.map; start = hd.start; } else { map = {}; POS_ORDER.forEach((f,i) => map[f] = i); start = 0; }
+    fixCols(rows, start, map);
     const names = officerNames(), defCo = lSel.size ? [...lSel][0] : (names[0] || "");
     const get = (r, f) => map[f] == null ? "" : r[map[f]];
     const items = [];
@@ -3913,6 +3927,7 @@ body.home section[id^="v-"]{display:none!important}
       if (hd && mapHeader(r)) continue;   // repeated header row (e.g. several blocks in one sheet)
       const it = { co: matchTeam(get(r,"co")) || defCo, name: norm(String(get(r,"name"))), phone: norm(String(get(r,"phone"))), cid: norm(String(get(r,"cid"))),
         loanNo: norm(String(get(r,"loanNo"))), dpd: Math.round(num(get(r,"dpd"))), amt: num(get(r,"amt")), planRaw: get(r,"plan") };
+      fixRowPhone(it);
       if (!it.name && !it.loanNo) continue;   // blank / total rows
       if (!it.loanNo && r.some(c => /^\s*(total|sum|grand total|សរុប)/i.test(String(c)))) continue;   // total rows
       items.push(it);
@@ -4678,7 +4693,12 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
   let ots = {}, rawO = null, ocol = null;
   const kvLoad = k => { try { return JSON.parse(KV.get(k) || "{}") || {}; } catch { return {}; } };
   const kvSave = (k, v) => { try { KV.set(k, JSON.stringify(v)); } catch {} };
-  function normPort(v){ return { id:String(v.id), co:String(v.co||""), name:String(v.name||""), phone:String(v.phone||""), cid:String(v.cid||""), loanNo:String(v.loanNo||""),
+  // repair: some staff-loan rows arrive shifted (the "Staff.…" label sits in the name column and the real name in the phone column)
+  function fixShift(v){ const n = String(v.name || "").trim(), p = String(v.phone || "").trim();
+    if (isPhoneLike(n) && !isPhoneLike(p)) return {...v, name: p, phone: n};
+    if (/^staff\b/i.test(n) && p && !/\d/.test(p)) return {...v, name: p, phone: "", product: v.product || n};
+    return v; }
+  function normPort(v){ v = fixShift(v); return { id:String(v.id), co:String(v.co||""), name:String(v.name||""), phone:String(v.phone||""), cid:String(v.cid||""), loanNo:String(v.loanNo||""),
     amt:num(v.amt), bal:num(v.bal), disb:String(v.disb||""), mat:String(v.mat||""), note:(v.note && v.note !== "undefined" ? String(v.note) : ""), date:String(v.date||""), src:String(v.src||""), st:String(v.st||""), balSet:!!v.balSet, village:String(v.village||""), product:String(v.product||""), baseDay: v.baseDay ? num(v.baseDay) : "", term: v.term ? num(v.term) : "", createdAt:num(v.createdAt), updatedAt:num(v.updatedAt) }; }
   function normItems(o){ const r = {}; if (o && typeof o === "object") for (const k in o) r[String(k)] = {acc: num((o[k] || {}).acc), amt: num((o[k] || {}).amt)}; return r; }
   function normOT(v){ return { id:String(v.id), co:String(v.co||""), date:String(v.date||""), from:String(v.from||""), to:String(v.to||""), hours:num(v.hours), task:String(v.task||""),
@@ -4913,7 +4933,7 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     ["co",     ["មន្ត្រីឥណទាន","ឈ្មោះមន្ត្រី","មន្ត្រី","officer","co","ro","staff","credit officer","loan officer"]],
     ["loanNo", ["លេខគណនីកម្ចី","គណនីកម្ចី","លេខគណនី","loan account","loan no","loan id","account no","acc no","acct","account"]],
     ["cid",    ["លេខសម្គាល់អតិថិជន","លេខសម្គាល់","customer id","client id","cid","cif"]],
-    ["phone",  ["លេខទូរស័ព្ទ","ទូរស័ព្ទ","phone","tel","mobile","contact"]],
+    ["phone",  ["លេខទូរស័ព្ទ","ទូរស័ព្ទ","លេខទូរសព្ទ","ទូរសព្ទ","phone number","phone","tel","mobile","contact"]],
     ["bal",    ["សមតុល្យ","សមតុល្យកម្ចី","ប្រាក់ដើមនៅសល់","outstanding","balance","principal outstanding","os balance","olb","os"]],
     ["amt",    ["ទឹកប្រាក់ខ្ចី","ទឹកប្រាក់កម្ចី","ចំនួនខ្ចី","loan amount","disbursed amount","disbursed","principal","amount"]],
     ["disb",   ["ថ្ងៃខ្ចី","ថ្ងៃទំលាក់","ថ្ងៃទម្លាក់","disbursement date","disbursed date","disb date","open date","start date"]],
@@ -4943,6 +4963,7 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
       const order = w - off >= 11 ? ["co","name","phone","cid","loanNo","village","product","baseDay","amt","bal","disb","term","mat","note"]   // the App's own Export
         : ["co","name","phone","cid","loanNo","amt","bal","disb","mat"];                                                              // the template
       map = {}; order.forEach((f, i) => map[f] = i + off); }
+    fixCols(rows, start, map);
     const get = (r, f) => map[f] == null ? "" : (r[map[f]] ?? "");
     const defCo = $("pCo").value || officerNames()[0] || "";
     const byKey = new Map();
@@ -4951,13 +4972,15 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
       const it = {co: matchTeam(get(r,"co")) || defCo, name: norm(String(get(r,"name"))), phone: norm(String(get(r,"phone"))), cid: norm(String(get(r,"cid"))), loanNo: norm(String(get(r,"loanNo"))),
         amt: num(get(r,"amt")), bal: num(get(r,"bal")), disb: toIsoDate(get(r,"disb")), mat: toIsoDate(get(r,"mat")),
         village: norm(String(get(r,"village"))), product: norm(String(get(r,"product"))), baseDay: Math.round(num(get(r,"baseDay"))) || "", term: Math.round(num(get(r,"term"))) || "", note: norm(String(get(r,"note")))};
+      fixRowPhone(it);
+      Object.assign(it, (({name,phone,product}) => ({name,phone,product}))(fixShift(it)));
       if (it.baseDay > 31) it.baseDay = ""; if (it.term > 360) it.term = "";
       if (!it.name && !it.loanNo) continue;
       if (!it.loanNo && r.some(c => /^\s*(total|sum|grand total|សរុប)/i.test(String(c)))) continue;
       byKey.set(keyOfIt(it), it);
     }
-    const cKeys = new Set(Object.values(customers).filter(c => c && c.loanNo).map(c => "L:" + loanKey(c.loanNo))); let nCust = 0;
-    for (const k of [...byKey.keys()]) if (cKeys.has(k)) { byKey.delete(k); nCust++; }
+    const cMap = new Map(Object.values(customers).filter(c => c && c.loanNo).map(c => ["L:" + loanKey(c.loanNo), c])); let nCust = 0; const custUpd = [];
+    for (const k of [...byKey.keys()]) if (cMap.has(k)) { custUpd.push([cMap.get(k), byKey.get(k)]); byKey.delete(k); nCust++; }
     impLog({step: "port-parse", rows: rows.length, header: !!start, keys: byKey.size, cust: nCust, map: JSON.stringify(map)});
     if (!byKey.size){ await ask("រកមិនឃើញជួរទិន្នន័យ", "សូមពិនិត្យថាជួរចំណងជើងមាន៖ មន្ត្រី · ឈ្មោះអតិថិជន · លេខគណនីកម្ចី · សមតុល្យ", {yes: "យល់ព្រម", no: "បិទ", danger: false}); return; }
     // the whole list is saved as a few large blocks (≈200 accounts each) instead of 1,000+ single rows: fast, and phones do not freeze
@@ -4981,9 +5004,26 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     } catch (e) { impLog({step: "bulk-err", err: String((e && (e.code || e.message)) || e).slice(0, 200)});
       await ask("រក្សាទុកមិនបាន", "កំហុស៖ " + ((e && (e.code || e.message)) || e) + "\nសូមពិនិត្យអ៊ីនធឺណិត ហើយនាំចូលម្តងទៀត", {yes: "យល់ព្រម", no: "បិទ", danger: false}); return; }
     bulkMeta = {imp, n: chunks.length}; bulkRows = Object.fromEntries(list.map(x => [x.id, x])); mergePorts(); savePort(); recordSnap();
+    // customers from the អតិថិជន tab that are also in the file: take the REAL amount, product, balance and dates from the file
+    let nCU = 0; const usd = v => { v = num(v); return v >= 200000 && FX > 0 ? Math.round(v / FX * 100) / 100 : v; };
+    for (const [c, it] of custUpd){ try {
+      const prev = customers[c.id]; if (!prev) continue; const nx = {...prev}; let ch = false;
+      if (it.product && nx.product !== it.product) { nx.product = it.product; ch = true; }     // real product type
+      if (it.village && !nx.village) { nx.village = it.village; ch = true; }
+      if (it.baseDay && !nx.baseDay) { nx.baseDay = it.baseDay; ch = true; }
+      if (it.term && !nx.term) { nx.term = it.term; ch = true; }
+      if (it.mat && nx.mat !== it.mat) { nx.mat = it.mat; ch = true; }
+      if (it.phone && !nx.phone) { nx.phone = it.phone; ch = true; }
+      if (ch){ nx.updatedAt = Date.now(); await writeCust(nx, prev, false); }
+      // outstanding balance from the file goes to the loan list of that customer
+      const id = "pc_" + c.id, cur = ports[id] || null, b = usd(it.bal);
+      const y = normPort({...(cur || {id, createdAt: Date.now()}), id, co: c.co, src: c.id, bal: b, balSet: true, mat: it.mat || (cur && cur.mat) || "", updatedAt: Date.now()});
+      ports[id] = y; if (rawP) rawP[id] = y; if (pcol) pcol.doc(id).set(y, cur).catch(() => {});
+      nCU++; } catch (e) { console.error(e); } }
+    if (nCU){ savePort(); renderCustSafe(); renderDay(); }
     $("pSearch").value = ""; pLimit = 40; renderPort();
     impLog({step: "bulk-done", fresh: nNew, upd: nUpd, gone: nGone, chunks: chunks.length, total: list.length});
-    await ask(`✓ បាននាំចូល ${nNew + nUpd} គណនី`, `ថ្មី ${nNew} · ធ្វើបច្ចុប្បន្នភាព ${nUpd}` + (nCust ? ` · មាននៅផ្ទាំងអតិថិជនរួច ${nCust} (រំលង)` : "") + (nGone ? ` · លែងមានក្នុងឯកសារ (បង់ផ្ដាច់) ${nGone} → ដកចេញ` : "") + exT + "\n\n✓ រក្សាទុកលើ Server រួចរាល់", {yes: "យល់ព្រម", no: "បិទ", danger: false});
+    await ask(`✓ បាននាំចូល ${nNew + nUpd} គណនី`, `ថ្មី ${nNew} · ធ្វើបច្ចុប្បន្នភាព ${nUpd}` + (nCust ? ` · អតិថិជនពីផ្ទាំងអតិថិជន ${nCU}/${nCust} បានធ្វើបច្ចុប្បន្នភាព (ផលិតផល · សមតុល្យ)` : "") + (nGone ? ` · លែងមានក្នុងឯកសារ (បង់ផ្ដាច់) ${nGone} → ដកចេញ` : "") + exT + "\n\n✓ រក្សាទុកលើ Server រួចរាល់", {yes: "យល់ព្រម", no: "បិទ", danger: false});
   }
   let pasteMode = "late";
   // the paste box shows the columns of the list being imported (late loans or the loan list)
@@ -5003,6 +5043,21 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     } catch (e) { console.error(e); await ask("មិនអាចនាំចូលឯកសារនេះបានទេ", (e && e.message === "xlsx" ? "ការអាន Excel ត្រូវការអ៊ីនធឺណិត · សូមប្រើ 📋 បិទភ្ជាប់ពី Excel" : "កំហុស៖ " + ((e && e.message) || e)), {yes: "យល់ព្រម", no: "បិទ", danger: false}); }
   };
   $("pImpPaste").onclick = () => { pasteMode = "port"; psHint("port"); $("psText").value = ""; $("pasteModal").hidden = false; $("psText").focus(); };
+  $("pClear").onclick = async () => {
+    if (!isAdmin){ toast("🔒 សម្រាប់តែ Admin ប៉ុណ្ណោះ"); return; }
+    if (!db){ toast("មិនទាន់ភ្ជាប់ Server · សូមរង់ចាំ 🟢 Online"); return; }
+    const n = Object.keys(bulkRows || {}).length;
+    if (!(await ask("លុបទិន្នន័យនាំចូលទាំងអស់?", `នឹងលុបបញ្ជីកម្ចីដែលបាននាំចូលពីឯកសារ (${n} គណនី) ចេញពី Server · គណនីដែលបញ្ចូលពីផ្ទាំងអតិថិជន មិនត្រូវលុបទេ · លុបហើយមិនអាចយកមកវិញបាន`, {yes: "បាទ/ចាស លុប", no: "ទេ មិនលុប", danger: true}))) return;
+    try {
+      const bc = db.collection("portbulk"); toast("កំពុងលុប…");
+      const top = Math.max(num(bulkMeta && bulkMeta.n), 0);
+      let ids = []; try { const snap = await bc.get(); snap.docs.forEach(d => ids.push(d.id)); } catch { for (let i = 0; i < top; i++) ids.push("c" + i); ids.push("meta"); }
+      for (const id of ids.filter(x => x !== "meta")) await bc.doc(id).delete();
+      await bc.doc("meta").delete().catch(() => {});
+      bulkMeta = null; bulkRows = {}; mergePorts(); savePort(); renderPort(); recordSnap();
+      toast("✓ បានលុបទិន្នន័យនាំចូលរួចរាល់ · អាចនាំចូលថ្មីបាន");
+    } catch (e) { await ask("លុបមិនបាន", "កំហុស៖ " + ((e && (e.code || e.message)) || e) + "\nសូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្ដងទៀត", {yes: "យល់ព្រម", no: "បិទ", danger: false}); }
+  };
   $("pTpl").onclick = () => saveXlsx("LD_Portfolio_Template.xlsx", [{name:"Portfolio", rows:[
     ["មន្ត្រី","ឈ្មោះអតិថិជន","លេខទូរស័ព្ទ","លេខសម្គាល់","លេខគណនីកម្ចី","ភូមិ","ផលិតផល","ថ្ងៃគោល","ទឹកប្រាក់ខ្ចី","សមតុល្យ","ថ្ងៃខ្ចី","រយៈពេលខ្ចី (ខែ)","ថ្ងៃផុតកំណត់"],
     [team[0] || "RO1", "សុខ ដារ៉ា", "012345678", "ID-0001", "LN-0001", "សាម៉", "General Loan", 15, 2000, 1500, "2026-01-15", 12, "2027-01-15"]], widths:[14,20,13,12,14,14,16,8,12,12,12,10,12]}]);
