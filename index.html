@@ -2168,8 +2168,8 @@ body.home section[id^="v-"]{display:none!important}
     <div class="pinsub" id="pinSub">កំពុងពិនិត្យគណនី…</div>
     <form id="pinForm" autocomplete="off">
       <input type="text" id="pinUser" maxlength="30" placeholder="User" aria-label="User" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" hidden>
-      <input type="password" id="pinIn" maxlength="40" placeholder="Password" aria-label="Password" autocomplete="current-password">
-      <input type="password" id="pinIn2" maxlength="40" placeholder="បញ្ចូល Password ម្ដងទៀត" aria-label="បញ្ជាក់ Password" autocomplete="new-password" hidden>
+      <input type="password" id="pinIn" maxlength="40" inputmode="numeric" pattern="[0-9]*" placeholder="PIN (លេខ)" aria-label="PIN" autocomplete="current-password">
+      <input type="password" id="pinIn2" maxlength="40" inputmode="numeric" pattern="[0-9]*" placeholder="បញ្ចូល PIN ម្ដងទៀត" aria-label="បញ្ជាក់ PIN" autocomplete="new-password" hidden>
       <div class="pinerr" id="pinErr" role="alert"></div>
       <button class="btn" id="pinGo" type="submit">ចូល</button>
       <button class="btn ghost" id="pinCancel" type="button" hidden>បោះបង់</button>
@@ -4706,7 +4706,7 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
   function termFrom(d1, d2){ if (!d1 || !d2) return ""; const a = parse(d1), b = parse(d2); if (isNaN(a) || isNaN(b) || b <= a) return "";
     const m = Math.round((b - a) / 864e5 / 30.4375); return m >= 1 && m <= 360 ? m : ""; }
   function normPort(v){ v = fixShift(v); return { id:String(v.id), co:String(v.co||""), name:String(v.name||""), phone:String(v.phone||""), cid:String(v.cid||""), loanNo:String(v.loanNo||""),
-    amt:num(v.amt), bal:num(v.bal), disb:String(v.disb||""), mat:String(v.mat || (v.disb && num(v.term) ? matFrom(String(v.disb), num(v.term), num(v.baseDay)) : "")), note:(v.note && v.note !== "undefined" ? String(v.note) : ""), date:String(v.date||""), src:String(v.src||""), st:String(v.st||""), balSet:!!v.balSet, village:String(v.village||""), product:String(v.product||""), cur:curOf(v.cur), baseDay: v.baseDay ? num(v.baseDay) : "", term: v.term ? num(v.term) : termFrom(String(v.disb||""), String(v.mat||"")), createdAt:num(v.createdAt), updatedAt:num(v.updatedAt) }; }
+    amt:num(v.amt), bal:num(v.bal), disb:String(v.disb||""), mat:String(v.mat || (v.disb && num(v.term) ? matFrom(String(v.disb), num(v.term), num(v.baseDay)) : "")), note:(v.note && v.note !== "undefined" ? String(v.note) : ""), date:String(v.date||""), src:String(v.src||""), st:String(v.st||""), balSet:!!v.balSet, village:String(v.village||""), product:String(v.product||""), cur:curOf(v.cur) || ((num(v.amt) >= 200000 || num(v.bal) >= 200000) ? "KHR" : "USD"), baseDay: v.baseDay ? num(v.baseDay) : "", term: v.term ? num(v.term) : termFrom(String(v.disb||""), String(v.mat||"")), createdAt:num(v.createdAt), updatedAt:num(v.updatedAt) }; }
   function normItems(o){ const r = {}; if (o && typeof o === "object") for (const k in o) r[String(k)] = {acc: num((o[k] || {}).acc), amt: num((o[k] || {}).amt)}; return r; }
   function normOT(v){ return { id:String(v.id), co:String(v.co||""), date:String(v.date||""), from:String(v.from||""), to:String(v.to||""), hours:num(v.hours), task:String(v.task||""),
     status:String(v.status||""), type:String(v.type||""), items: normItems(v.items), createdAt:num(v.createdAt), updatedAt:num(v.updatedAt) }; }
@@ -4768,14 +4768,13 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
   // all loan-list money is shown in US dollars: a loan of 200,000 or more is in riel and is divided by the rate (Admin sets it)
   let FX = 4000;
   // currency type (ប្រភេទលុយ): "USD" / "KHR" typed or imported; empty = guessed from the size (200,000 or more = riel)
-  const curOf = v => { const t = String(v ?? "").trim(); return /khr|riel|រៀល|៛/i.test(t) ? "KHR" : /usd|\$|dollar|ដុល្លារ/i.test(t) ? "USD" : ""; };
-  const toUsdAmt = (c, v) => (curOf(c && c.cur) === "KHR" && FX > 0) ? Math.round(num(v) / FX * 100) / 100 : num(v);   // customer tab totals are in US dollars
-  function toUSD(x){ const c = curOf(x.cur); if (!(FX > 0)) return {...x, curShow: c || "USD"};
+  function curOf(v){ const t = String(v ?? "").trim(); return /khr|riel|រៀល|៛/i.test(t) ? "KHR" : /usd|\$|dollar|ដុល្លារ/i.test(t) ? "USD" : ""; };
+  function toUsdAmt(c, v){ return (curOf(c && c.cur) === "KHR" && FX > 0) ? Math.round(num(v) / FX * 100) / 100 : num(v); }   // customer tab totals are in US dollars
+  function toUSD(x){ const c = curOf(x.cur) || ((num(x.amt) >= 200000 || num(x.bal) >= 200000) ? "KHR" : "USD");
+    // the currency type (ប្រភេទលុយ) decides: KHR = convert to dollars, USD = leave as it is
+    if (c !== "KHR" || !(FX > 0)) return {...x, curShow: c};
     const r2 = v => Math.round(num(v) / FX * 100) / 100;
-    // typed / imported currency type decides; with none, each amount is judged by its own size (200,000 or more = riel) so every balance ends up in US dollars
-    const kA = c ? c === "KHR" : num(x.amt) >= 200000, kB = c ? c === "KHR" : num(x.bal) >= 200000;
-    if (!kA && !kB) return {...x, curShow: c || "USD"};
-    return {...x, amt: kA ? r2(x.amt) : num(x.amt), bal: kB ? r2(x.bal) : num(x.bal), khr: kA, khrBal: kB, curShow: (kA || kB) ? "KHR" : "USD"}; }
+    return {...x, amt: r2(x.amt), bal: r2(x.bal), khr: true, khrBal: true, curShow: "KHR"}; }
   const fmtD = v => { const n = Math.round(num(v) * 100) / 100, [i, d] = Math.abs(n).toFixed(2).split("."); return (n < 0 ? "-$" : "$") + fmt(Number(i)) + (d === "00" ? "" : "." + d); };
   // counted as a loan in hand: own rows, or customers already disbursed (or with a balance typed)
   const pIn = x => pHas(x) && (!x.src || x.bal > 0);
@@ -5427,7 +5426,7 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     PIN.mode = mode; PIN.first = ""; document.body.classList.add("locked"); $("pinLock").hidden = false;
     const T = {wait: ["🔒 កំពុងពិនិត្យ…", "កំពុងពិនិត្យគណនី…", "ចូល"],
       unlock: ["ចូលប្រើ App", "បញ្ចូល Password ដើម្បីចូល App", "🔓 ចូល"],
-      setup: ["កំណត់ Password", "User របស់អ្នក = " + (pinNames()[0] || "ឈ្មោះមន្ត្រី (Admin នឹងភ្ជាប់ឈ្មោះ)") + " · សូមកំណត់ Password យ៉ាងតិច ៤ តួ · ចងចាំឲ្យបាន ហើយកុំប្រាប់អ្នកដទៃ", "✓ រក្សាទុក"],
+      setup: ["កំណត់ Password", "User របស់អ្នក = " + (pinNames()[0] || "ឈ្មោះមន្ត្រី (Admin នឹងភ្ជាប់ឈ្មោះ)") + " · សូមកំណត់ PIN ជាលេខយ៉ាងតិច ៤ ខ្ទង់ · ចងចាំឲ្យបាន ហើយកុំប្រាប់អ្នកដទៃ", "✓ រក្សាទុក"],
       old: ["ប្ដូរ Password", "បញ្ចូល Password ចាស់ជាមុនសិន", "បន្ទាប់ ›"]}[mode];
     $("pinT").textContent = T[0]; $("pinSub").textContent = msg || T[1]; $("pinGo").textContent = T[2];
     $("pinIn2").hidden = mode !== "setup"; $("pinIn").type = "password"; $("pinIn").disabled = $("pinGo").disabled = mode === "wait";
@@ -5462,6 +5461,7 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     try { await ref.update({pin: h, pinAt: Date.now()}); }
     catch { try { await ref.set({seenAt: Date.now(), pin: h, pinAt: Date.now(), ...(myClaim ? {claim: myClaim} : {})}); } catch {} }
   }
+  for (const id of ["pinIn", "pinIn2"]) { const el = $(id); el.setAttribute("inputmode", "numeric"); el.addEventListener("input", () => { const d = el.value.replace(/\D/g, ""); if (d !== el.value) el.value = d; }); }
   $("pinForm").onsubmit = async ev => {
     ev.preventDefault();
     const v = $("pinIn").value, un = $("pinUser").value;
@@ -5472,10 +5472,10 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
         pinErr(PIN.waitUntil > Date.now() ? "ខុស ៥ ដង · សូមរង់ចាំ ៣០ វិនាទី" : `Password មិនត្រឹមត្រូវ (${PIN.fails}/5)`); return; }
       if ((await pinHash(v)) !== PIN.hash) { PIN.fails++; if (PIN.fails >= 5) { PIN.waitUntil = Date.now() + 30000; PIN.fails = 0; }
         pinErr(PIN.waitUntil > Date.now() ? "ខុស ៥ ដង · សូមរង់ចាំ ៣០ វិនាទី" : `Password មិនត្រឹមត្រូវ (${PIN.fails}/5)`); return; }
-      if (PIN.mode === "unlock") { pinOpen(); toast("🔓 សូមស្វាគមន៍"); } else pinShow("setup", "កំណត់ Password ថ្មី (យ៉ាងតិច ៤ តួ)");
+      if (PIN.mode === "unlock") { pinOpen(); toast("🔓 សូមស្វាគមន៍"); } else pinShow("setup", "កំណត់ PIN ថ្មី (លេខយ៉ាងតិច ៤ ខ្ទង់)");
       return; }
     // setup: username + password typed twice
-    if (v.length < 4) { pinErr("Password ត្រូវមានយ៉ាងតិច ៤ តួ"); return; }
+    if (!/^\d{4,}$/.test(v)) { pinErr("PIN ត្រូវជាលេខយ៉ាងតិច ៤ ខ្ទង់"); return; }
     if (v !== $("pinIn2").value) { pinErr("Password ទាំងពីរមិនដូចគ្នា"); return; }
     await pinSave(await pinHash(v)); const was = PIN.unlocked; pinOpen();
     toast(was ? "✓ បានប្ដូរ Password" : "✓ បានកំណត់ · លើកក្រោយសូមបញ្ចូលតែ Password");
