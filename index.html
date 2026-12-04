@@ -2233,6 +2233,7 @@ body.home section[id^="v-"]{display:none!important}
   function loadCust(){ try { customers = JSON.parse(KV.get(LC)||"{}") || {}; } catch { customers = {}; } }
   function saveCust(){ try { KV.set(LC, JSON.stringify(customers)); } catch {} }
   // merged view: manual entries + entries computed from the customer list
+  let FX = 4000;   // riel per US dollar (declared early: the totals below use it)
   function actOf(c){ return c.actAmt != null ? num(c.actAmt) : (c.done ? c.amt : 0); }
   function actAccOf(c){ if (c.actAcc != null && c.actAcc !== "") return num(c.actAcc); return actOf(c) > 0 ? effAcc(c) : 0; }
   function statusOf(c){ if (c.type === "none") return "none"; const a = actOf(c); if (a > 0 && a >= c.amt && !(c.actAcc != null && c.actAcc !== "" && num(c.actAcc) < effAcc(c))) return "done"; if (a > 0) return "part"; return c.type === "plan" ? "plan" : ""; }
@@ -2246,7 +2247,7 @@ body.home section[id^="v-"]{display:none!important}
       const ac = effAcc(c);
       a.planAcc += ac; a.planAmt += toUsdAmt(c, c.amt); a.planHp += c.hp; a.planHn += c.hn; a._cust++;
       const act = actOf(c);
-      if (act > 0 || actAccOf(c) > 0){ a.actAcc += actAccOf(c); a.actAmt += act; a.hnaPlus += c.hp; a.hna += c.hn; }
+      if (act > 0 || actAccOf(c) > 0){ a.actAcc += actAccOf(c); a.actAmt += toUsdAmt(c, act); a.hnaPlus += c.hp; a.hna += c.hn; }
     }
     return Object.assign(out, agg);
   }
@@ -4766,10 +4767,9 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     return out.map(toUSD);
   }
   // all loan-list money is shown in US dollars: a loan of 200,000 or more is in riel and is divided by the rate (Admin sets it)
-  let FX = 4000;
   // currency type (ប្រភេទលុយ): "USD" / "KHR" typed or imported; empty = guessed from the size (200,000 or more = riel)
   function curOf(v){ const t = String(v ?? "").trim(); return /khr|riel|រៀល|៛/i.test(t) ? "KHR" : /usd|\$|dollar|ដុល្លារ/i.test(t) ? "USD" : ""; };
-  function toUsdAmt(c, v){ return (curOf(c && c.cur) === "KHR" && FX > 0) ? Math.round(num(v) / FX * 100) / 100 : num(v); }   // customer tab totals are in US dollars
+  function toUsdAmt(c, v){ return num(v); }   // customer tab: Plan and Actual are shown exactly as typed, with no conversion (the currency type is only a label there)
   function toUSD(x){ const c = curOf(x.cur) || ((num(x.amt) >= 200000 || num(x.bal) >= 200000) ? "KHR" : "USD");
     // the currency type (ប្រភេទលុយ) decides: KHR = convert to dollars, USD = leave as it is
     if (c !== "KHR" || !(FX > 0)) return {...x, curShow: c};
@@ -4955,7 +4955,7 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     ["product",["ផលិតផល","product","loan product"]],
     ["cur",    ["ប្រភេទលុយ","រូបិយប័ណ្ណ","រូបិយប័ណ្ឌ","currency","ccy","cur"]],
     ["baseDay",["ថ្ងៃគោល","base day","due day"]],
-    ["term",   ["រយៈពេលខ្ចី","រយៈពេល","term","tenor","duration"]],
+    ["term",   ["រយៈពេលខ្ចី","រយះពេលខ្ចី","រយៈពេល","រយះពេល","term","tenor","duration"]],
     ["note",   ["កំណត់សម្គាល់","note","remark"]],
     ["name",   ["ឈ្មោះអតិថិជន","ឈ្មោះ","អតិថិជន","customer name","client name","customer","client","name"]]];
   function pMapHeader(row){
@@ -4974,12 +4974,23 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     if (!map){ // no header row: guess the column order from the data itself
       const smp = rows.slice(0, 30), w = Math.max(...smp.map(r => r.length)), isNo = v => /^\s*\d{1,5}\s*$/.test(String(v));
       const off = smp.filter(r => isNo(r[0]) && !isNo(r[1])).length > smp.length / 2 ? 1 : 0;   // a ល.រ column first
-      const order = w - off >= 15 ? ["co","name","phone","cid","loanNo","village","product","cur","baseDay","amt","bal","disb","term","mat","note"]
-        : w - off >= 11 ? ["co","name","phone","cid","loanNo","village","product","baseDay","amt","bal","disb","term","mat","note"]   // the App's own Export
-        : ["co","name","phone","cid","loanNo","amt","bal","disb","mat"];                                                              // the template
+      const ordNew = ["co","name","phone","cid","loanNo","village","product","cur","baseDay","amt","bal","disb","term","mat","note"],   // App's Export with the currency type
+        ordOld = ["co","name","phone","cid","loanNo","village","product","baseDay","amt","bal","disb","term","mat","note"],               // App's older Export
+        ordTpl = ["co","name","phone","cid","loanNo","amt","bal","disb","mat"];                                                             // the template
+      // the width alone can mislead (empty trailing columns are cut off), so judge each order by the data it would produce: dates in the date columns, amounts in the amount columns, KHR/USD in the currency column
+      const score = ord => { let sc = 0; for (const r of smp){ const g = f => { const k = ord.indexOf(f); return k < 0 ? "" : (r[k + off] ?? ""); };
+        if (toIsoDate(g("disb"))) sc++; if (toIsoDate(g("mat"))) sc++; if (num(g("amt")) > 0) sc++; if (num(g("bal")) > 0) sc++; if (g("cur") && curOf(g("cur"))) sc += 2; if (g("baseDay") !== "" && num(g("baseDay")) >= 1 && num(g("baseDay")) <= 31) sc++; } return sc; };
+      const byW = w - off >= 15 ? ordNew : w - off >= 11 ? ordOld : ordTpl, cands = w - off >= 11 ? [ordNew, ordOld] : [ordTpl];
+      let order = byW, best = score(byW); for (const o of cands) { const sc = score(o); if (sc > best) { best = sc; order = o; } }
       map = {}; order.forEach((f, i) => map[f] = i + off); }
     fixCols(rows, start, map);
     const get = (r, f) => map[f] == null ? "" : (r[map[f]] ?? "");
+    { // show how the first rows were read, so a shifted column is caught before anything is saved
+      const lab = [["co","មន្ត្រី"],["name","ឈ្មោះ"],["loanNo","គណនីកម្ចី"],["product","ផលិតផល"],["cur","ប្រភេទលុយ"],["amt","ទឹកប្រាក់ខ្ចី"],["bal","សមតុល្យ"],["disb","ថ្ងៃខ្ចី"],["term","រយៈពេល"],["mat","ថ្ងៃផុតកំណត់"]];
+      const smpRows = rows.slice(start).filter(r => !pMapHeader(r)).slice(0, 2);
+      const txt = smpRows.map((r, k) => `ជួរ ${k + 1}៖\n` + lab.map(([f, l]) => `  ${l}៖ ${String(get(r, f)).trim() || "(ទទេ)"}`).join("\n")).join("\n\n");
+      if (!(await ask("ពិនិត្យការអានជួរឈរ", txt + "\n\nបើទឹកប្រាក់ ថ្ងៃ ឬសមតុល្យ ដាក់ខុសកន្លែង សូមចុច បោះបង់ ហើយផ្ញើឯកសារមកខ្ញុំ", {yes: "ត្រឹមត្រូវ · នាំចូល", no: "បោះបង់", danger: false}))) return;
+    }
     const defCo = $("pCo").value || officerNames()[0] || "";
     const byKey = new Map();
     for (const r of rows.slice(start)){
@@ -5040,7 +5051,9 @@ table.ptbl tfoot td{font-size:11px!important;padding:4px 2px!important}
     if (nCU){ savePort(); renderCustSafe(); renderDay(); }
     $("pSearch").value = ""; pLimit = 40; renderPort();
     impLog({step: "bulk-done", fresh: nNew, upd: nUpd, gone: nGone, chunks: chunks.length, total: list.length});
-    await ask(`✓ បាននាំចូល ${nNew + nUpd} គណនី`, `ថ្មី ${nNew} · ធ្វើបច្ចុប្បន្នភាព ${nUpd}` + (nCust ? ` · អតិថិជនពីផ្ទាំងអតិថិជន ${nCU}/${nCust} បានធ្វើបច្ចុប្បន្នភាព (ផលិតផល · សមតុល្យ)` : "") + (nGone ? ` · លែងមានក្នុងឯកសារ (បង់ផ្ដាច់) ${nGone} → ដកចេញ` : "") + exT + "\n\n✓ រក្សាទុកលើ Server រួចរាល់", {yes: "យល់ព្រម", no: "បិទ", danger: false});
+    let balUsd = 0; try { for (const it of byKey.values()) balUsd += toUSD(normPort({...it, id: "x"})).bal; } catch {}
+    const balTxt = "\n\nសមតុល្យសរុបជាដុល្លារ (ពីឯកសារ ${byKey.size} គណនី)៖ $" + Math.round(balUsd).toLocaleString("en-US") + " (អត្រា 1$ = " + FX + "៛)";
+    await ask(`✓ បាននាំចូល ${nNew + nUpd} គណនី`, `ថ្មី ${nNew} · ធ្វើបច្ចុប្បន្នភាព ${nUpd}` + (nCust ? ` · អតិថិជនពីផ្ទាំងអតិថិជន ${nCU}/${nCust} បានធ្វើបច្ចុប្បន្នភាព (ផលិតផល · សមតុល្យ)` : "") + (nGone ? ` · លែងមានក្នុងឯកសារ (បង់ផ្ដាច់) ${nGone} → ដកចេញ` : "") + exT + balTxt.replace("${byKey.size}", byKey.size) + "\n\n✓ រក្សាទុកលើ Server រួចរាល់", {yes: "យល់ព្រម", no: "បិទ", danger: false});
   }
   let pasteMode = "late";
   // the paste box shows the columns of the list being imported (late loans or the loan list)
